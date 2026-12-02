@@ -27,7 +27,7 @@ import { logActivity } from "@/lib/activity/log";
 import { Money } from "@/lib/money/money";
 import {
   ADDITION_CATEGORIES, DEDUCTION_CATEGORIES, RESPONSIBILITIES, STATUS_LABEL,
-  isIosLocked, lineGross, type SettlementBundle, type SettlementStatus,
+  isIosLocked, lineGross, type SettlementBundle, type SettlementStatus, type SettlementType,
 } from "@/lib/settlements/model";
 import {
   audit, eligibleLoads, inferPrefix,
@@ -98,6 +98,8 @@ export interface CreateInput {
   hoursWorked: string;
   /** Browser's local calendar day (YYYY-MM-DD). */
   clientToday?: string;
+  /** "Pay as" switch: company_driver | lease_operator | owner_operator. */
+  settlementType?: string;
 }
 
 export async function createSettlementAction(input: CreateInput): Promise<ActionResult<{ id: string }>> {
@@ -301,7 +303,7 @@ export interface PickerLoad {
 
 export async function previewEligibleLoadsAction(
   driverId: string, periodStart: string, periodEnd: string, clientToday?: string,
-): Promise<ActionResult<{ loads: PickerLoad[]; hasRecurring: boolean; payRuleSummary: string }>> {
+): Promise<ActionResult<{ loads: PickerLoad[]; hasRecurring: boolean; payRuleSummary: string; settlementType: SettlementType }>> {
   if (!UUID_RE.test(driverId ?? "") || !isYmd(periodStart) || !isYmd(periodEnd)) return { ok: false, error: "Pick a driver and a valid period." };
   const { supabase, user } = await ctx();
   const [{ data: lRaw, error }, facts, rules, { data: driver }, profile] = await Promise.all([
@@ -319,6 +321,7 @@ export async function previewEligibleLoadsAction(
     ok: true,
     hasRecurring: rules.some((r) => r.isActive),
     payRuleSummary: pay ? ruleSummary(pay.payRule) : "No pay rule set",
+    settlementType: pay?.settlementType ?? "company_driver",
     loads: loads.map((e) => ({
       id: e.load.id,
       loadNumber: e.load.load_number,

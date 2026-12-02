@@ -109,6 +109,42 @@ export function responsibilityFor(
   return { responsibility: "company", driverSharePercent: "0" };
 }
 
+/**
+ * Flip a draft settlement between Company Driver / Lease Operator / Owner
+ * Operator (web "Pay as" switch). Sets the type and re-applies that type's
+ * default "who pays" to the company fees and to every standard-category
+ * deduction (iOS DriverPaySettings.responsibility(for:) with no driver
+ * overrides). Custom-category, "other", advance-repayment and
+ * recurring-rule deductions keep what the user set. Amounts, pay rule and
+ * load lines are never touched. Returns how many lines changed.
+ */
+export function applySettlementType(
+  b: SettlementBundle, type: SettlementType, leaseRules: ResponsibilityRule[] = [],
+): { bundle: SettlementBundle; changedDeductions: number; changedFees: number } {
+  const s = { settlementType: type, leaseRules };
+  let changedDeductions = 0;
+  const deductions = b.deductions.map((d) => {
+    if (d.customCategoryId || d.category === "other" || d.advanceId || d.recurringDeductionId) return d;
+    const r = responsibilityFor(d.category, s);
+    if (r.responsibility === d.responsibility && r.driverSharePercent === d.driverSharePercent) return d;
+    changedDeductions++;
+    return { ...d, responsibility: r.responsibility, driverSharePercent: r.driverSharePercent };
+  });
+  let changedFees = 0;
+  let payRule = b.header.payRule;
+  if (payRule?.feeTerms) {
+    const before = payRule.feeTerms;
+    const after = feeTermsFor(before, { ...s, payRule, payOnGrossRevenue: true, defaultTruckNumber: null });
+    changedFees = (["dispatcherFeeResponsibility", "factoringFeeResponsibility", "authorityFeeResponsibility", "maintenanceReserveResponsibility"] as const)
+      .filter((k) => before[k] !== after[k]).length;
+    payRule = { ...payRule, feeTerms: after };
+  }
+  return {
+    bundle: { ...b, header: { ...b.header, settlementType: type, payRule }, deductions },
+    changedDeductions, changedFees,
+  };
+}
+
 export interface ProfileFeeRow {
   dispatcher_fee_percentage?: number | null;
   factoring_fee_percentage?: number | null;

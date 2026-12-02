@@ -116,6 +116,25 @@ describe("SettlementEditor browser autosave", () => {
     vi.unstubAllGlobals();
   });
 
+  it("Pay as switch: flip to Lease Operator moves fuel to the driver, autosaves the type, Undo restores", async () => {
+    const p = props("draft");
+    p.initial.deductions = [{ id: "00000000-0000-4000-8000-000000000090", category: "fuel", customCategoryId: null, description: "Fuel", amount: "500.00", date: null, relatedLoadId: null, relatedExpenseId: null, documentId: null, notes: null, responsibility: "company", driverSharePercent: "0", recurringDeductionId: null, advanceId: null, sortOrder: 0, createdAt: null }];
+    await mount(p);
+    expect(host.querySelector('[role="radiogroup"][aria-label="Pay as"]')).not.toBeNull();
+    expect(host.textContent).toContain("$910.43");
+    await click("Lease Operator");
+    expect(host.querySelector('button[role="radio"][aria-checked="true"]')!.textContent).toBe("Lease Operator");
+    expect(host.textContent).toContain("$410.43");
+    expect(host.querySelector('[data-testid="pay-as-note"]')!.textContent).toContain("1 fee/deduction");
+    await tick();
+    const sent = saveAction.mock.calls.at(-1)![2];
+    expect(sent.header.settlementType).toBe("lease_operator");
+    expect(sent.deductions[0].responsibility).toBe("driver");
+    await click("Undo");
+    expect(host.querySelector('button[role="radio"][aria-checked="true"]')!.textContent).toBe("Company Driver");
+    expect(host.textContent).toContain("$910.43");
+  });
+
   it("keeps a stale backup across opening the editor and restores it only on request", async () => {
     const initialProps = props("draft");
     const draft = structuredClone(initialProps.initial);

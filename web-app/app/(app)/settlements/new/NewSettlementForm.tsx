@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
-import { money } from "@/lib/settlements/model";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { SETTLEMENT_TYPE_LABEL, money, type SettlementType } from "@/lib/settlements/model";
 import { parseHours } from "@/lib/settlements/input";
 import { createSettlementAndOpenAction, previewEligibleLoadsAction, type PickerLoad } from "../actions";
+import PayAsSwitch from "../PayAsSwitch";
 
 const field = "w-full rounded-lg bg-sp-cardLight px-3 py-2 text-sm text-sp-textPrimary outline-none ring-1 ring-white/5 focus:ring-sp-gold";
 const lab = "mb-1 block text-[11px] font-semibold uppercase tracking-wide text-sp-textSecondary";
@@ -34,6 +35,9 @@ export default function NewSettlementForm({ drivers, initialDriverId }: { driver
   const [rule, setRule] = useState("");
   const [hasRecurring, setHasRecurring] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [payAs, setPayAs] = useState<SettlementType>("company_driver");
+  const [savedType, setSavedType] = useState<SettlementType>("company_driver");
+  const payAsTouched = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, startLoad] = useTransition();
   const [creating, startCreate] = useTransition();
@@ -47,6 +51,8 @@ export default function NewSettlementForm({ drivers, initialDriverId }: { driver
       setLoads(r.loads);
       setRule(r.payRuleSummary);
       setHasRecurring(r.hasRecurring);
+      setSavedType(r.settlementType);
+      if (!payAsTouched.current) setPayAs(r.settlementType);
       setPicked(new Set(r.loads.filter((l) => l.completed && !l.alreadyPaidOn).map((l) => l.id)));
     });
   }, [driverId, start, end]);
@@ -58,7 +64,7 @@ export default function NewSettlementForm({ drivers, initialDriverId }: { driver
   const create = () => {
     setError(null);
     startCreate(async () => {
-      const r = await createSettlementAndOpenAction({ driverId, periodStart: start, periodEnd: end, loadIds: chosen.map((l) => l.id), applyRecurring, hoursWorked: hours, clientToday: localToday() });
+      const r = await createSettlementAndOpenAction({ driverId, periodStart: start, periodEnd: end, loadIds: chosen.map((l) => l.id), applyRecurring, hoursWorked: hours, clientToday: localToday(), settlementType: payAs });
       if (r && !r.ok) setError(r.error);
     });
   };
@@ -66,10 +72,15 @@ export default function NewSettlementForm({ drivers, initialDriverId }: { driver
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="space-y-4 rounded-2xl border border-white/[0.06] bg-sp-card/80 p-4 sm:p-5">
+        <div>
+          <span className={lab}>Pay as</span>
+          <PayAsSwitch value={payAs} onChange={(t) => { setPayAs(t); payAsTouched.current = true; }} />
+          {payAs !== savedType && <p className="mt-1 text-[11px] text-sky-300">This driver is normally paid as {SETTLEMENT_TYPE_LABEL[savedType]}. Only this settlement uses {SETTLEMENT_TYPE_LABEL[payAs]} defaults.</p>}
+        </div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <div className="col-span-2">
             <label className={lab} htmlFor="drv">Driver</label>
-            <select id="drv" value={driverId} onChange={(e) => setDriverId(e.target.value)} className={field}>
+            <select id="drv" value={driverId} onChange={(e) => { payAsTouched.current = false; setDriverId(e.target.value); }} className={field}>
               {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
             {rule && <p className="mt-1 text-[11px] text-sp-textSecondary">Pay: {rule}</p>}
