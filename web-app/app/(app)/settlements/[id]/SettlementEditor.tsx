@@ -21,13 +21,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ADDITION_CATEGORY_LABEL, DEDUCTION_CATEGORY_LABEL, RESPONSIBILITY_LABEL, SETTLEMENT_TYPES,
+  ADDITION_CATEGORY_LABEL, DEDUCTION_CATEGORY_LABEL, RESPONSIBILITY_LABEL,
   SETTLEMENT_TYPE_LABEL, STATUS_LABEL, EMPTY_RULE, lineGross, money,
   type Addition, type CustomCategory, type Deduction, type LoadLine, type PayRule,
-  type RecurringDeductionRule, type Responsibility, type SettlementBundle, type SettlementStatus,
+  type RecurringDeductionRule, type Responsibility, type SettlementBundle, type SettlementStatus, type SettlementType,
 } from "@/lib/settlements/model";
 import { cryptoId } from "@/lib/settlements/payrule";
-import { recalculate, validate, lineFromLoad, type LoadRow, type Issue } from "@/lib/settlements/workflow";
+import { applySettlementType, recalculate, validate, lineFromLoad, type LoadRow, type Issue } from "@/lib/settlements/workflow";
+import PayAsSwitch from "../PayAsSwitch";
 import { snapToStoredPrecision } from "@/lib/settlements/rows";
 import { parseHours, parseMiles, parseMoney, parseShare } from "@/lib/settlements/input";
 import { applyRowIdMap, sanitizePayload, storedPercents, type EditPayload } from "@/lib/settlements/payload";
@@ -84,6 +85,7 @@ export default function SettlementEditor(props: EditorProps) {
   const [customs, setCustoms] = useState<CustomCategory[]>(props.customs.categories);
   const [message, setMessage] = useState<{ tone: "ok" | "err"; text: string; list?: string[] } | null>(null);
   const [openLine, setOpenLine] = useState<string | null>(null);
+  const [typeFlip, setTypeFlip] = useState<{ prev: SettlementBundle; to: SettlementType; changed: number } | null>(null);
 
   // ---- autosave state ----
   // `version` is the server's updated_at this editor last saw or wrote;
@@ -125,6 +127,13 @@ export default function SettlementEditor(props: EditorProps) {
   const setLine = (id: string, patch: Partial<LoadLine>) => setB((x) => ({ ...x, loadLines: x.loadLines.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
   const setAdd = (id: string, patch: Partial<Addition>) => setB((x) => ({ ...x, additions: x.additions.map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
   const setDed = (id: string, patch: Partial<Deduction>) => setB((x) => ({ ...x, deductions: x.deductions.map((d) => (d.id === id ? { ...d, ...patch } : d)) }));
+
+  const flipType = (to: SettlementType) => {
+    const prev = b;
+    const r2 = applySettlementType(b, to);
+    setB(r2.bundle);
+    setTypeFlip({ prev, to, changed: r2.changedDeductions + r2.changedFees });
+  };
 
   const rule: PayRule = b.header.payRule ?? EMPTY_RULE;
   const stored = useMemo(() => storedPercents(initial), [initial]);
@@ -325,17 +334,24 @@ export default function SettlementEditor(props: EditorProps) {
         <div className="min-w-0 space-y-5">
           {/* ---------------- Details ---------------- */}
           <Card title="Details">
+            <div className="mb-4">
+              <Label htmlFor="payas">Pay as</Label>
+              <PayAsSwitch value={b.header.settlementType ?? "company_driver"} onChange={flipType} disabled={readOnly} />
+              {typeFlip && !readOnly && (b.header.settlementType ?? "company_driver") === typeFlip.to && (
+                <div data-testid="pay-as-note" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-400/10 px-3 py-1.5 text-xs text-sky-100">
+                  <span className="min-w-0 flex-1">
+                    Switched to {SETTLEMENT_TYPE_LABEL[typeFlip.to]}. {typeFlip.changed === 0 ? "No “who pays” changes were needed." : `${typeFlip.changed} fee/deduction “who pays” setting${typeFlip.changed === 1 ? "" : "s"} updated to ${SETTLEMENT_TYPE_LABEL[typeFlip.to]} defaults.`} Driver pay rate and amounts are unchanged.
+                  </span>
+                  <button type="button" onClick={() => { setB(typeFlip.prev); setTypeFlip(null); }} className="rounded-md border border-white/10 px-2 py-0.5 font-semibold hover:bg-white/5">Undo</button>
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <div><Label htmlFor="ps">Period start</Label><TextField id="ps" type="date" ariaLabel="Period start" value={b.header.periodStart ?? ""} onChange={(v) => setHeader({ periodStart: v || null })} disabled={readOnly} /></div>
               <div><Label htmlFor="pe">Period end</Label><TextField id="pe" type="date" ariaLabel="Period end" value={b.header.periodEnd ?? ""} onChange={(v) => setHeader({ periodEnd: v || null })} disabled={readOnly} /></div>
               <div><Label htmlFor="sn">Settlement #</Label><TextField id="sn" ariaLabel="Settlement number" value={b.header.settlementNumber ?? ""} onChange={(v) => setHeader({ settlementNumber: v })} disabled={readOnly} /></div>
               <div><Label htmlFor="tn">Truck #</Label><TextField id="tn" ariaLabel="Truck number" value={b.header.truckNumber ?? ""} onChange={(v) => setHeader({ truckNumber: v })} disabled={readOnly} /></div>
-              <div className="col-span-2">
-                <Label htmlFor="st">Settlement type</Label>
-                <select id="st" aria-label="Settlement type" disabled={readOnly} value={b.header.settlementType ?? "company_driver"} onChange={(e) => setHeader({ settlementType: e.target.value as typeof SETTLEMENT_TYPES[number] })} className={inputCls}>
-                  {SETTLEMENT_TYPES.map((t) => <option key={t} value={t}>{SETTLEMENT_TYPE_LABEL[t]}</option>)}
-                </select>
-              </div>
+
               <div className="col-span-2">
                 <Label htmlFor="hw">Hours worked (hourly pay)</Label>
                 <NumField id="hw" ariaLabel="Hours worked" value={b.header.hoursWorked ?? ""} onChange={(v) => setHeader({ hoursWorked: v === "" ? null : v })} parse={(v) => parseHours(v, "Hours", { allowEmpty: true })} disabled={readOnly} />

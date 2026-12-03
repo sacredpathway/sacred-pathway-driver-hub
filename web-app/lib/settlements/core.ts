@@ -18,9 +18,9 @@ import { createClient } from "@/lib/supabase/server";
 import { logActivity } from "@/lib/activity/log";
 import { Money } from "@/lib/money/money";
 import {
-  STATUS_LABEL,
+  SETTLEMENT_TYPES, STATUS_LABEL,
   feesHaveAny, isWebEditLocked, lineGross, money,
-  type SettlementBundle, type SettlementHeader, } from "@/lib/settlements/model";
+  type SettlementBundle, type SettlementHeader, type SettlementType, } from "@/lib/settlements/model";
 import {
   audit, companyFeesFromProfile, diffEvents, eligibleLoads, feeTermsFor, inferPrefix,
   legacyPayOnGross, lineFromLoad, materialiseRecurring, nextSettlementNumber, paySettingsForDriver,
@@ -73,6 +73,8 @@ export interface CreateInput {
   hoursWorked: string;
   /** Browser's local calendar day (YYYY-MM-DD). */
   clientToday?: string;
+  /** "Pay as" switch. Omitted = the driver's saved type. */
+  settlementType?: string;
 }
 
 export async function createSettlementCore(c: CoreCtx, input: CreateInput, opts: CoreOptions = {}): Promise<ActionResult<{ id: string }>> {
@@ -93,7 +95,14 @@ export async function createSettlementCore(c: CoreCtx, input: CreateInput, opts:
   if (!driver || driver.profile_id !== user.id) return { ok: false, error: "Driver not found." };
 
   const profile = await fetchProfile(supabase, user.id);
-  const pay = paySettingsForDriver(driver, legacyPayOnGross(profile));
+  const saved = paySettingsForDriver(driver, legacyPayOnGross(profile));
+  // "Pay as" switch: a different type than the driver's saved one uses that
+  // type's default who-pays (the driver's own overrides belong to their type).
+  const chosen = input.settlementType === undefined || input.settlementType === ""
+    ? saved.settlementType
+    : (SETTLEMENT_TYPES as readonly string[]).includes(input.settlementType) ? (input.settlementType as SettlementType) : null;
+  if (!chosen) return { ok: false, error: "Choose Company Driver, Lease Operator or Owner Operator." };
+  const pay = chosen === saved.settlementType ? saved : { ...saved, settlementType: chosen, leaseRules: [] };
   const terms = feeTermsFor(companyFeesFromProfile(profile), pay);
   // iOS makeDraft: fee terms are FROZEN onto the settlement's rule.
   const rule = { ...pay.payRule, feeTerms: feesHaveAny(terms) ? terms : null };
